@@ -12,7 +12,7 @@ export const refreshToken = ref(null);
 
 export const loading = ref(false);
 export const error = ref("");
-
+export const isAuthInitialized = ref(false);
 let refreshPromise = null;
 
 function clearSession() {
@@ -101,9 +101,14 @@ function logout() {
 	clearSession();
 }
 
-async function initAuth() {
+async function initAuthInternal() {
+	isAuthInitialized.value = false;
+
 	const auth = localStorage.getItem("auth");
-	if (!auth) return;
+	if (!auth) {
+		isAuthInitialized.value = true;
+		return;
+	}
 
 	try {
 		const parsed = JSON.parse(auth);
@@ -112,9 +117,47 @@ async function initAuth() {
 		accessToken.value = parsed.accessToken;
 		refreshToken.value = parsed.refreshToken;
 
-		await getCurrentUser();
+		try {
+			await getCurrentUser();
+		} catch {
+			if (refreshToken.value) {
+				const data = await refreshRequest(refreshToken.value);
+
+				accessToken.value = data.accessToken;
+
+				const updated = JSON.parse(localStorage.getItem("auth") || "{}");
+
+				localStorage.setItem(
+					"auth",
+					JSON.stringify({
+						...updated,
+						accessToken: data.accessToken,
+					})
+				);
+
+				await getCurrentUser();
+			} else {
+				throw new Error("No refresh token");
+			}
+		}
 	} catch {
 		clearSession();
+	} finally {
+		isAuthInitialized.value = true;
+	}
+}
+
+let initPromise = null;
+
+export async function initAuth() {
+	if (initPromise) return initPromise;
+
+	initPromise = initAuthInternal();
+
+	try {
+		return await initPromise;
+	} finally {
+		initPromise = null;
 	}
 }
 
@@ -127,9 +170,9 @@ export function useAuth() {
 		refreshToken,
 		loading,
 		error,
+		isAuthInitialized,
 		login,
 		logout,
 		getCurrentUser,
 	};
 }
-
